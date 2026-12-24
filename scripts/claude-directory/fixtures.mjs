@@ -20,7 +20,7 @@ export const PINNED = {
   rules: [
     "required-files", "regular-files", "allowlist", "dotfile", "file-type", "file-size",
     "file-count", "frontmatter", "allowed-tools", "manifest-parse", "manifest-name", "manifest-version",
-    "manifest-privacy", "manifest-mcp", "manifest-keys", "forbidden-text", "readme-words",
+    "manifest-privacy", "manifest-mcp", "server-file", "manifest-keys", "forbidden-text", "readme-words",
     "readme-disclosure", "readme-template", "refusal-kept",
   ],
   forbiddenTextIds: [
@@ -42,6 +42,8 @@ export const PINNED = {
     { file: "skills/setup/SKILL.md", text: "Never store passwords, API keys, tokens, payment data, MFA codes, government IDs or health records." },
     { file: "commands/remember.md", text: "Never store secrets, API keys, passwords, payment data, or personal identifiers." },
   ],
+  // .mcp.json of the live version 1.0.2 (9932b8d).
+  serverFileSha256: "4a32e1e25ec9b52a9d2d70b8090f13760d5411d5250ce5e04aa28853f024da0a",
   setupHeadings: [
     "# Connecting Mnemoverse memory",
     "## Check first",
@@ -57,6 +59,14 @@ export const PINNED = {
     "### Claude apps and Cowork": [CONNECTORS, "https://mnemoverse.com/docs/api/claude-apps"],
   },
 };
+
+function editServer(dir, fn) {
+  edit(dir, ".mcp.json", (t) => {
+    const m = JSON.parse(t);
+    fn(m.mcpServers);
+    return `${JSON.stringify(m, null, 2)}\n`;
+  });
+}
 
 function put(dir, rel, contents) {
   mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -85,8 +95,9 @@ export function treeFixtures(ctx) {
         rmSync(path.join(d, "skills/memory-search"), { recursive: true });
         unlinkSync(path.join(d, "commands/recall.md"));
       } },
-    { rule: "manifest-mcp", name: "a server under another name",
-      mutate: (d) => editManifest(d, (m) => { m.mcpServers = { memory: m.mcpServers.mnemoverse }; }) },
+    { rule: "required-files", name: ".mcp.json removed", mutate: (d) => unlinkSync(path.join(d, ".mcp.json")) },
+    { rule: "server-file", name: "a server under another name",
+      mutate: (d) => editServer(d, (s) => { s.memory = s.mnemoverse; delete s.mnemoverse; }) },
     { rule: "regular-files", name: "a reference that is a symbolic link",
       mutate: (d) => {
         mkdirSync(path.join(d, "skills/memory-save/references"), { recursive: true });
@@ -95,7 +106,7 @@ export function treeFixtures(ctx) {
     { rule: "allowlist", name: "a notes file at the top level", mutate: (d) => put(d, "NOTES.md", "notes\n") },
     { rule: "allowlist", name: "a skill file outside SKILL.md and references/", mutate: (d) => put(d, "skills/memory-save/extra.md", "x\n") },
     { rule: "allowlist", name: "a second manifest file", mutate: (d) => put(d, ".claude-plugin/marketplace.json", "{}\n") },
-    { rule: "dotfile", name: "a .mcp.json beside the manifest", mutate: (d) => put(d, ".mcp.json", "{}\n") },
+    { rule: "dotfile", name: "a .mcp.json inside a skill", mutate: (d) => put(d, "skills/memory-save/.mcp.json", "{}\n") },
     { rule: "dotfile", name: "a .DS_Store inside a skill", mutate: (d) => put(d, "skills/memory-save/.DS_Store", "x") },
     { rule: "file-type", name: "package.json", mutate: (d) => put(d, "package.json", "{}\n") },
     { rule: "file-type", name: "package-lock.json", mutate: (d) => put(d, "package-lock.json", "{}\n") },
@@ -119,13 +130,19 @@ export function treeFixtures(ctx) {
     { rule: "manifest-privacy", name: "no privacyPolicyUrl", mutate: (d) => editManifest(d, (m) => { delete m.privacyPolicyUrl; }) },
     { rule: "manifest-privacy", name: "an http:// privacyPolicyUrl",
       mutate: (d) => editManifest(d, (m) => { m.privacyPolicyUrl = m.privacyPolicyUrl.replace("https://", "http://"); }) },
-    { rule: "manifest-mcp", name: "mcpServers as a path to a file", mutate: (d) => editManifest(d, (m) => { m.mcpServers = "./.mcp.json"; }) },
-    { rule: "manifest-mcp", name: "another server URL",
-      mutate: (d) => editManifest(d, (m) => { m.mcpServers.mnemoverse.url = "https://example.com/mcp"; }) },
-    { rule: "manifest-mcp", name: "headers on the server",
-      mutate: (d) => editManifest(d, (m) => { m.mcpServers.mnemoverse.headers = { "X-Test": "1" }; }) },
-    { rule: "manifest-mcp", name: "a second server",
-      mutate: (d) => editManifest(d, (m) => { m.mcpServers.other = { type: "http", url: ctx.serverUrl }; }) },
+    { rule: "manifest-mcp", name: "the server inline in the manifest",
+      mutate: (d) => editManifest(d, (m) => { m.mcpServers = { mnemoverse: { type: "http", url: ctx.serverUrl } }; }) },
+    { rule: "manifest-mcp", name: "mcpServers as a path to another file", mutate: (d) => editManifest(d, (m) => { m.mcpServers = "./mcp.json"; }) },
+    { rule: "manifest-mcp", name: "no mcpServers in the manifest", mutate: (d) => editManifest(d, (m) => { delete m.mcpServers; }) },
+    { rule: "server-file", name: "another server URL",
+      mutate: (d) => editServer(d, (s) => { s.mnemoverse.url = "https://example.com/mcp"; }) },
+    { rule: "server-file", name: "headers on the server",
+      mutate: (d) => editServer(d, (s) => { s.mnemoverse.headers = { "X-Test": "1" }; }) },
+    { rule: "server-file", name: "a second server",
+      mutate: (d) => editServer(d, (s) => { s.other = { type: "http", url: ctx.serverUrl }; }) },
+    { rule: "server-file", name: "the same server written with other whitespace",
+      mutate: (d) => edit(d, ".mcp.json", (t) => JSON.stringify(JSON.parse(t))) },
+    { rule: "server-file", name: ".mcp.json that is not JSON", mutate: (d) => put(d, ".mcp.json", "{\n") },
     { rule: "allowed-tools", name: "allowed-tools in a skill with CRLF line endings",
       mutate: (d) => edit(d, SKILL, (t) => t.replace(/^---\n/, "---\nallowed-tools: Read, Write\n").replace(/\n/g, "\r\n")) },
     { rule: "allowed-tools", name: "allowed-tools in a skill that starts with a BOM",
@@ -137,8 +154,8 @@ export function treeFixtures(ctx) {
     { rule: "frontmatter", name: "a command whose front matter is never closed",
       mutate: (d) => edit(d, "commands/recall.md", (t) => t.replace(/\n---\n/, "\n")) },
     { rule: "manifest-mcp", name: "an empty mcpServers object", mutate: (d) => editManifest(d, (m) => { m.mcpServers = {}; }) },
-    { rule: "manifest-mcp", name: "an extra key on the server",
-      mutate: (d) => editManifest(d, (m) => { m.mcpServers.mnemoverse.oauth = { clientId: "x" }; }) },
+    { rule: "server-file", name: "an extra key on the server",
+      mutate: (d) => editServer(d, (s) => { s.mnemoverse.oauth = { clientId: "x" }; }) },
     { rule: "readme-template", name: "a README with a leftover {{placeholder}}", mutate: (d) => edit(d, "README.md", (t) => `${t}\nVersion {{version}}.\n`) },
     { rule: "readme-template", name: "a README with a stray }}", mutate: (d) => edit(d, "README.md", (t) => `${t}\nSee }} here.\n`) },
   ];
@@ -171,10 +188,11 @@ export function treeFixtures(ctx) {
 // Changes that must still pass: equivalent content written differently.
 export function passingVariants() {
   return [
-    { name: "server fields in another key order (url before type)",
+    { name: "manifest keys in another order",
       mutate: (d) => editManifest(d, (m) => {
-        const { type, url } = m.mcpServers.mnemoverse;
-        m.mcpServers.mnemoverse = { url, type };
+        const { name } = m;
+        delete m.name;
+        m.name = name;
       }) },
   ];
 }
@@ -239,6 +257,10 @@ export function buildFixtures() {
       mutate: (r) => edit(r, SETUP, (t) => t.replace("## If verification fails\n", "Or run claude mcp add again.\n\n## If verification fails\n")) },
     { name: "new Hermes text in a kept section", expect: /generated copy still contains "Hermes"/,
       mutate: (r) => edit(r, SETUP, (t) => t.replace("## Privacy\n", "## Privacy\n\nHermes keeps its own entry.\n")) },
+    { name: "the root .mcp.json rewritten without changing the server", expect: /\.mcp\.json: sha256 is .*, but the live version's file is/,
+      mutate: (r) => edit(r, ".mcp.json", (t) => JSON.stringify(JSON.parse(t))) },
+    { name: "the root .mcp.json missing", expect: /\.mcp\.json: is listed but does not exist/,
+      mutate: (r) => rmSync(path.join(r, ".mcp.json")) },
     { name: "the root manifest renamed", expect: /name is "other"/,
       mutate: (r) => edit(r, ".claude-plugin/plugin.json", (t) => t.replace('"name": "mnemoverse"', '"name": "other"')) },
     { name: "a root privacyPolicyUrl that differs from config.json", expect: /privacyPolicyUrl .* differs/,

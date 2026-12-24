@@ -7,9 +7,10 @@
 //   node scripts/claude-directory/check.mjs --no-fixtures   skip the negative fixtures
 //
 // The rules follow the directory's pre-submission checklist: only plugin
-// files, no dotfiles other than the manifest, no package or lock files, no
-// scripts or images, file size and count limits, no allowed-tools, a manifest
-// that declares exactly the hosted server, no text that reads or passes a
+// files, no dotfiles other than the manifest and .mcp.json, no package or lock
+// files, no scripts or images, file size and count limits, no allowed-tools, a
+// manifest that points at .mcp.json, that file declaring exactly the hosted
+// server and byte-identical to the live version's, no text that reads or passes a
 // credential, and a README that says what the plugin sends and where. Every
 // rule has a negative fixture in fixtures.mjs that must fail it, so a rule
 // that stops biting fails this check too, and fixtures.mjs pins the rule
@@ -24,14 +25,15 @@
 import { cpSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { build, expectedServerUrl, frontmatterBlock, isMain, loadConfig, normalizeText, repoRoot, rootVersion } from "./build.mjs";
+import { build, expectedServerUrl, frontmatterBlock, isMain, loadConfig, normalizeText, repoRoot, rootVersion, sha256Hex } from "./build.mjs";
 
 export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_FILES = 512;
 export const PERMITTED_ALLOWED_TOOLS = ["Read", "Grep", "Glob", "LS"];
 
 const SEGMENT = "[A-Za-z0-9][A-Za-z0-9._-]*";
-const ALLOWED_EXACT = new Set(["README.md", "LICENSE", ".claude-plugin/plugin.json"]);
+const ALLOWED_EXACT = new Set(["README.md", "LICENSE", ".claude-plugin/plugin.json", ".mcp.json"]);
+const ALLOWED_DOT_PATHS = new Set([".claude-plugin/plugin.json", ".mcp.json"]);
 const ALLOWED_GLOBS = [
   new RegExp(`^skills/${SEGMENT}/SKILL\\.md$`),
   new RegExp(`^skills/${SEGMENT}/references/${SEGMENT}\\.md$`),
@@ -74,7 +76,7 @@ export const FORBIDDEN_TEXT = [
 export const RULES = [
   "required-files", "regular-files", "allowlist", "dotfile", "file-type", "file-size",
   "file-count", "frontmatter", "allowed-tools", "manifest-parse", "manifest-name", "manifest-version",
-  "manifest-privacy", "manifest-mcp", "manifest-keys", "forbidden-text", "readme-words",
+  "manifest-privacy", "manifest-mcp", "server-file", "manifest-keys", "forbidden-text", "readme-words",
   "readme-disclosure", "readme-template", "refusal-kept",
 ];
 
@@ -142,7 +144,7 @@ export function checkTree(dir, ctx) {
     if (e.kind === "special") bad("regular-files", `${e.rel} is not a regular file`);
     const allowed = ALLOWED_EXACT.has(e.rel) || ALLOWED_GLOBS.some((re) => re.test(e.rel));
     if (!allowed) bad("allowlist", `${e.rel} is outside the allowed file list`);
-    if (e.rel !== ".claude-plugin/plugin.json" && e.rel.split("/").some((s) => s.startsWith("."))) {
+    if (!ALLOWED_DOT_PATHS.has(e.rel) && e.rel.split("/").some((s) => s.startsWith("."))) {
       bad("dotfile", `${e.rel} is a dotfile or sits in a dot-directory`);
     }
     const base = path.posix.basename(e.rel);
@@ -190,14 +192,29 @@ export function checkTree(dir, ctx) {
       if (typeof manifest.privacyPolicyUrl !== "string" || !/^https:\/\/\S+$/.test(manifest.privacyPolicyUrl)) {
         bad("manifest-privacy", `privacyPolicyUrl ${JSON.stringify(manifest.privacyPolicyUrl)} is not an https:// URL`);
       }
-      const expected = { mnemoverse: { type: "http", url: ctx.serverUrl } };
-      if (!deepEqual(manifest.mcpServers, expected)) {
-        bad("manifest-mcp", `mcpServers is ${JSON.stringify(manifest.mcpServers)}, expected ${JSON.stringify(expected)}`);
+      if (manifest.mcpServers !== "./.mcp.json") {
+        bad("manifest-mcp", `mcpServers is ${JSON.stringify(manifest.mcpServers)}, expected "./.mcp.json", as in the live version`);
       }
       for (const key of Object.keys(manifest)) {
         if (MANIFEST_FORBIDDEN_KEYS.includes(key)) bad("manifest-keys", `forbidden key "${key}"`);
         else if (!MANIFEST_KEYS.has(key)) bad("manifest-keys", `unexpected key "${key}"`);
       }
+    }
+  }
+
+  if (has(".mcp.json")) {
+    const bytes = readFileSync(path.join(dir, ".mcp.json"));
+    const { sha256 } = ctx.config.manifest.serverFile;
+    if (sha256Hex(bytes) !== sha256) bad("server-file", `.mcp.json has sha256 ${sha256Hex(bytes)}, the live version's file has ${sha256}`);
+    const expected = { mcpServers: { mnemoverse: { type: "http", url: ctx.serverUrl } } };
+    let servers;
+    try {
+      servers = JSON.parse(bytes.toString("utf8"));
+    } catch (err) {
+      bad("server-file", `.mcp.json is not valid JSON: ${err.message}`);
+    }
+    if (servers !== undefined && !deepEqual(servers, expected)) {
+      bad("server-file", `.mcp.json is ${JSON.stringify(servers)}, expected ${JSON.stringify(expected)}`);
     }
   }
 
@@ -235,7 +252,7 @@ export function context(root = repoRoot) {
 // A copy of the sources build.mjs reads, for the build fixtures.
 function sourceCopy(scratch) {
   const root = mkdtempSync(path.join(scratch, "src-"));
-  for (const rel of [".claude-plugin", "skills", "commands", "LICENSE", "scripts/manifest-expected.json", "scripts/claude-directory"]) {
+  for (const rel of [".claude-plugin", ".mcp.json", "skills", "commands", "LICENSE", "scripts/manifest-expected.json", "scripts/claude-directory"]) {
     cpSync(path.join(repoRoot, rel), path.join(root, rel), { recursive: true });
   }
   return root;
@@ -338,6 +355,7 @@ async function main(argv) {
         forbiddenTextIds: FORBIDDEN_TEXT.map((p) => p.id),
         readmePhrases: ctx.config.readme.mustContain,
         refusalSentences: ctx.config.refusalSentences.map(({ file, text: t }) => ({ file, text: t })),
+        serverFileSha256: ctx.config.manifest.serverFile.sha256,
         setupHeadings: setup.expectedHeadings,
         setupSectionMustContain: setup.sectionMustContain,
       };

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Builds the lean Claude plugin directory tree from the root sources.
 //
-// The Claude plugin directory accepts only plugin files: a manifest, skills,
-// commands, a README and a license. This repository also carries manifests,
-// CI, scripts and images for other hosts, so the directory gets a generated
-// copy instead of the repository root. Every file of that copy, and how it is
-// made, is listed in config.json next to this script. The root files are only
-// read, never changed.
+// The Claude plugin directory accepts only plugin files: a manifest, the MCP
+// server file it points at, skills, commands, a README and a license. This
+// repository also carries manifests, CI, scripts and images for other hosts,
+// so the directory gets a generated copy instead of the repository root. Every
+// file of that copy, and how it is made, is listed in config.json next to this
+// script. The root files are only read, never changed.
 //
 //   node scripts/claude-directory/build.mjs --out <dir>
 //
@@ -17,6 +17,7 @@
 //
 // No dependencies. Node 20+.
 
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +35,10 @@ export function rootVersion(root = repoRoot) {
 
 export function expectedServerUrl(config, root = repoRoot) {
   return JSON.parse(readFileSync(path.join(root, config.manifest.serverUrlFrom), "utf8")).serverUrl;
+}
+
+export function sha256Hex(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 export const CONFIG_PATH = "scripts/claude-directory/config.json";
@@ -250,7 +255,7 @@ function buildManifest(config, root) {
     name: m.name,
     version: src.version,
     privacyPolicyUrl: m.privacyPolicyUrl,
-    mcpServers: { [m.serverName]: { type: m.serverType, url: expectedServerUrl(config, root) } },
+    mcpServers: `./${m.serverFile.path}`,
   };
   for (const key of m.copyKeys) {
     if (src[key] === undefined) fail(m.from, `${key} is missing`);
@@ -267,6 +272,22 @@ function buildManifest(config, root) {
     if (!order.includes(key)) fail("config.json", `manifest.copyKeys has "${key}", which the build does not place`);
   }
   return `${JSON.stringify(out, null, 2)}\n`;
+}
+
+// The server file is copied byte for byte: the directory compares an update's
+// servers with the live version's, so not even whitespace may change.
+function copyServerFile(config, root) {
+  const { path: rel, sha256 } = config.manifest.serverFile;
+  let bytes;
+  try {
+    bytes = readFileSync(path.join(root, rel));
+  } catch (err) {
+    if (err.code === "ENOENT") fail(rel, "is listed but does not exist");
+    throw err;
+  }
+  const got = sha256Hex(bytes);
+  if (got !== sha256) fail(rel, `sha256 is ${got}, but the live version's file is ${sha256}`);
+  return bytes;
 }
 
 function renderReadme(config, root) {
@@ -302,6 +323,7 @@ export function generate({ root = repoRoot, config = loadConfig(root) } = {}) {
     files.set(rel, contents);
   };
   put(config.manifest.to, buildManifest(config, root));
+  put(config.manifest.serverFile.path, copyServerFile(config, root));
   put(config.readme.to, renderReadme(config, root));
   for (const entry of config.files) {
     let text = readSource(root, entry.from);

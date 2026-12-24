@@ -46,7 +46,7 @@ const git = (cwd, ...argv) => execFileSync("git", argv, { cwd, encoding: "utf8",
 
 // The sources build.mjs and check.mjs read, copied so their version and text
 // can be changed per scenario without touching this checkout.
-const SOURCES = [".claude-plugin", "skills", "commands", "LICENSE", "scripts/manifest-expected.json", "scripts/claude-directory"];
+const SOURCES = [".claude-plugin", ".mcp.json", "skills", "commands", "LICENSE", "scripts/manifest-expected.json", "scripts/claude-directory"];
 
 try {
   process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = "test";
