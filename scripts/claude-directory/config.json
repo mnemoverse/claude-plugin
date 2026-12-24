@@ -8,7 +8,12 @@
     "privacyPolicyUrl": "https://mnemoverse.com/docs/legal/privacy-policy",
     "serverName": "mnemoverse",
     "serverType": "http",
-    "serverUrlFrom": "scripts/manifest-expected.json"
+    "serverUrlFrom": "scripts/manifest-expected.json",
+    "serverFile": {
+      "_comment": "The directory accepts an update's MCP servers automatically only when they are kept as they are in the live version, so the manifest points at this file as the live 1.0.2 (9932b8d) does, and sha256 is that version's file. Change it only together with a server change the directory has accepted.",
+      "path": ".mcp.json",
+      "sha256": "4a32e1e25ec9b52a9d2d70b8090f13760d5411d5250ce5e04aa28853f024da0a"
+    }
   },
   "readme": {
     "template": "scripts/claude-directory/README.template.md",
